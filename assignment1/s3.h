@@ -43,6 +43,8 @@ int find_redirection(char *args[], int argsc);
 
 ///Child functions (add more as appropriate)
 void child(char *args[], int argsc);
+void child_with_output_redirected(char *args[], char *filename, int append);
+void child_with_input_redirected(char *args[], char *filename);
 
 ///Program launching functions (add more as appropriate)
 void launch_program(char *args[], int argsc);

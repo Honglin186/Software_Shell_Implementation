@@ -25,12 +25,6 @@ void read_command_line(char line[])
 
 void parse_command(char line[], char *args[], int *argsc)
 {
-    ///Implements simple tokenization (space delimited)
-    ///Note: strtok puts '\0' (null) characters within the existing storage, 
-    ///to split it into logical cstrings.
-    ///There is no dynamic allocation.
-
-    ///See the man page of strtok(...)
     char *token = strtok(line, " ");
     *argsc = 0;
     while (token != NULL && *argsc < MAX_ARGS - 1)
@@ -67,11 +61,37 @@ int find_redirection(char *args[], int argsc)
 ///Launch related functions
 void child(char *args[], int argsc)
 {
-    ///Implement this function:
+    execvp(args[ARG_PROGNAME], args);
+    perror("exec failed");
+    exit(1);
+}
 
-    ///Use execvp to load the binary 
-    ///of the command specified in args[ARG_PROGNAME].
-    ///For reference, see the code in lecture 3.
+///Child: send stdout into filename (truncate for >, append for >>), then exec
+void child_with_output_redirected(char *args[], char *filename, int append)
+{
+    int flags = O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC);
+    int fd = open(filename, flags, 0644);
+    if (fd < 0) {
+        perror(filename);
+        exit(1);
+    }
+    dup2(fd, STDOUT_FILENO);   // fd 1 now points at the file
+    close(fd);                 // the spare copy isn't needed
+    execvp(args[ARG_PROGNAME], args);
+    perror("exec failed");
+    exit(1);
+}
+
+///Child: read stdin from filename, then exec
+void child_with_input_redirected(char *args[], char *filename)
+{
+    int fd = open(filename, O_RDONLY);
+    if (fd < 0) {
+        perror(filename);
+        exit(1);
+    }
+    dup2(fd, STDIN_FILENO);    // fd 0 now reads from the file
+    close(fd);
     execvp(args[ARG_PROGNAME], args);
     perror("exec failed");
     exit(1);
@@ -89,12 +109,7 @@ void launch_program(char *args[], int argsc)
         exit(0);
     }
 
-    ///Implement this function:
-
-    ///fork() a child process.
     pid_t pid = fork();
-    ///In the child part of the code,
-    ///call child(args, argv)
     if (pid < 0) {
         perror("fork failed");
         exit(1);
@@ -102,13 +117,31 @@ void launch_program(char *args[], int argsc)
     else if (pid == 0) {
         child(args, argsc);
     }
-    ///For reference, see the code in lecture 2.
-
-    ///Handle the 'exit' command;
-    ///so that the shell, not the child process,
-    ///exits.
 }
 
 void launch_program_with_redirection(char *args[], int argsc)
 {
+     int pos = find_redirection(args, argsc);
+
+    // Need an operator, a command before it, and a filename after it
+    if (pos == -1 || pos == 0 || pos + 1 >= argsc) {
+        fprintf(stderr, "s3: invalid redirection\n");
+        return;
+    }
+
+    char *op = args[pos];            // ">", ">>" or "<"
+    char *filename = args[pos + 1];
+    args[pos] = NULL;              // cut the command off at the operator
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        perror("fork failed");
+    } else if (pid == 0) {
+        if (strcmp(op, "<") == 0) {
+            child_with_input_redirected(args, filename);
+        } else {
+            int append = (strcmp(op, ">>") == 0);
+            child_with_output_redirected(args, filename, append);
+        }
+    }
 }
