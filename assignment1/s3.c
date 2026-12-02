@@ -64,7 +64,7 @@ void run_cd(char *args[], int argsc, char lwd[])
         target = args[1];
     }
 
-    // Remember where we are now, before moving
+    //Remember where we are now, before moving
     char cwd[MAX_PROMPT_LEN - 6];
     if (getcwd(cwd, sizeof(cwd)) == NULL) {
         perror("getcwd failed");
@@ -72,11 +72,11 @@ void run_cd(char *args[], int argsc, char lwd[])
     }
 
     if (chdir(target) != 0) {
-        perror("cd");          // e.g. "cd: No such file or directory"
-        return;                // failed, so lwd stays as it was
+        perror("cd");          //e.g. "cd: No such file or directory"
+        return;                //failed, so lwd stays as it was
     }
 
-    strcpy(lwd, cwd);          // success: the old folder becomes the previous one
+    strcpy(lwd, cwd);          //success: the old folder becomes the previous one
 }
 
 void parse_command(char line[], char *args[], int *argsc)
@@ -114,7 +114,7 @@ int find_redirection(char *args[], int argsc)
     return -1;
 }
 
-///Launch related functions
+//Launch related functions
 void child(char *args[], int argsc)
 {
     execvp(args[ARG_PROGNAME], args);
@@ -122,7 +122,7 @@ void child(char *args[], int argsc)
     exit(1);
 }
 
-///Child: send stdout into filename (truncate for >, append for >>), then exec
+//Child: send stdout into filename (truncate for >, append for >>), then exec
 void child_with_output_redirected(char *args[], char *filename, int append)
 {
     int flags = O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC);
@@ -138,7 +138,7 @@ void child_with_output_redirected(char *args[], char *filename, int append)
     exit(1);
 }
 
-///Child: read stdin from filename, then exec
+//Child: read stdin from filename, then exec
 void child_with_input_redirected(char *args[], char *filename)
 {
     int fd = open(filename, O_RDONLY);
@@ -153,10 +153,10 @@ void child_with_input_redirected(char *args[], char *filename)
     exit(1);
 }
 
-void launch_program(char *args[], int argsc)
+void launch_program(char *args[], int argsc, int in_fd, int out[])
 {
-    ///checks for if we need to exit immediately
-    ///either nothing typed or 'exit' typed
+    //checks for if we need to exit immediately
+    //either nothing typed or 'exit' typed
     if (argsc == 0) {
         return;
     }
@@ -168,31 +168,32 @@ void launch_program(char *args[], int argsc)
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork failed");
-        exit(1);
     }
     else if (pid == 0) {
+        connect_pipes(in_fd, out);
         child(args, argsc);
     }
 }
 
-void launch_program_with_redirection(char *args[], int argsc)
+void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out[])
 {
      int pos = find_redirection(args, argsc);
 
-    // Need an operator, a command before it, and a filename after it
+    //Need an operator, a command before it, and a filename after it
     if (pos == -1 || pos == 0 || pos + 1 >= argsc) {
         fprintf(stderr, "s3: invalid redirection\n");
         return;
     }
 
-    char *op = args[pos];            // ">", ">>" or "<"
+    char *op = args[pos];          // ">", ">>" or "<"
     char *filename = args[pos + 1];
-    args[pos] = NULL;              // cut the command off at the operator
+    args[pos] = NULL;              //cut the command off at the operator
 
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork failed");
     } else if (pid == 0) {
+        connect_pipes(in_fd, out);
         if (strcmp(op, "<") == 0) {
             child_with_input_redirected(args, filename);
         } else {
@@ -200,4 +201,88 @@ void launch_program_with_redirection(char *args[], int argsc)
             child_with_output_redirected(args, filename, append);
         }
     }
+}
+//Returns 1 if the command line contains a pipe
+int command_with_pipes(char line[])
+{
+    return strchr(line, '|') != NULL;
+}
+
+//Splits line at each '|' into separate command strings; returns how many
+int split_pipeline(char line[], char *cmds[])
+{
+    int n = 0;
+    char *start = line;
+    char *bar;
+
+    while ((bar = strchr(start, '|')) != NULL && n < MAX_ARGS - 1) {
+        *bar = '\0';          // end this command where the '|' was
+        cmds[n++] = start;
+        start = bar + 1;      // next command starts after the '|'
+    }
+    cmds[n++] = start;        // the last command
+    return n;
+}
+
+//Child: connect stdin/stdout to pipe ends (if any) and close the spare copies
+void connect_pipes(int in_fd, int out[])
+{
+    if (in_fd != STDIN_FILENO) {      // read from the previous pipe
+        dup2(in_fd, STDIN_FILENO);
+        close(in_fd);
+    }
+    if (out != NULL) {                // write into the next pipe
+        dup2(out[1], STDOUT_FILENO);
+        close(out[0]);                // this child doesn't read from its own pipe
+        close(out[1]);
+    }
+}
+
+///Runs a pipeline such as: cmd1 | cmd2 | ... | cmdN
+void launch_pipeline(char line[])
+{
+    char *cmds[MAX_ARGS];
+    int ncmds = split_pipeline(line, cmds);
+    char *args[MAX_ARGS];
+    int argsc;
+    int in_fd = STDIN_FILENO;         // first command reads from the terminal
+
+    for (int i = 0; i < ncmds; i++) {
+        int pipefd[2];
+        int *out = NULL;              // last command writes to the terminal
+
+        if (i < ncmds - 1) {          // every command except the last gets a pipe
+            if (pipe(pipefd) < 0) {
+                perror("pipe failed");
+                break;
+            }
+            out = pipefd;
+        }
+
+        // check for < > >> before parse_command chops up the string
+        int redirect = command_with_redirection(cmds[i]);
+        parse_command(cmds[i], args, &argsc);
+
+        if (redirect) {
+            launch_program_with_redirection(args, argsc, in_fd, out);
+        } else {
+            launch_program(args, argsc, in_fd, out);
+        }
+
+        // Parent: close the ends it no longer needs
+        if (in_fd != STDIN_FILENO) {
+            close(in_fd);             // previous pipe's read end is now the child's
+        }
+        if (out != NULL) {
+            close(pipefd[1]);         // parent never writes into the pipe
+            in_fd = pipefd[0];        // next command reads from this pipe
+        }
+    }
+
+    if (in_fd != STDIN_FILENO) {
+        close(in_fd);                 // tidy up if we stopped early
+    }
+
+    while (wait(NULL) > 0)            // reap every child in the pipeline
+        ;
 }

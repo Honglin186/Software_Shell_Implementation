@@ -43,13 +43,17 @@ int find_redirection(char *args[], int argsc);
 void init_lwd(char lwd[]);
 int is_cd(char line[]);
 void run_cd(char *args[], int argsc, char lwd[]);
+int command_with_pipes(char line[]);
+int split_pipeline(char line[], char *cmds[]);
 
 ///Child functions (add more as appropriate)
 void child(char *args[], int argsc);
 void child_with_output_redirected(char *args[], char *filename, int append);
 void child_with_input_redirected(char *args[], char *filename);
+void connect_pipes(int in_fd, int out[]);
 
 ///Program launching functions (add more as appropriate)
-void launch_program(char *args[], int argsc);
-void launch_program_with_redirection(char *args[], int argsc);
+void launch_program(char *args[], int argsc, int in_fd, int out[]);
+void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out[]);
+void launch_pipeline(char line[]);
 #endif
