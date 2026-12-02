@@ -1,26 +1,82 @@
 #include "s3.h"
 
-///Simple for now, but will be expanded in a following section
+//Builds the prompt from the current working directory, e.g. [/home/nick/s3 s3]$
 void construct_shell_prompt(char shell_prompt[])
 {
-    strcpy(shell_prompt, "[s3]$ ");
+    char cwd[MAX_PROMPT_LEN - 7];
+    if (getcwd(cwd, sizeof(cwd)) != NULL) {
+        snprintf(shell_prompt, MAX_PROMPT_LEN, "[%s s3]$ ", cwd);
+    } else {
+        strcpy(shell_prompt, "[s3]$ ");   //fallback if getcwd fails
+    }
 }
 
-///Prints a shell prompt and reads input from the user
-void read_command_line(char line[])
+//Prints a shell prompt and reads input from the user
+void read_command_line(char line[], char lwd[])
 {
     char shell_prompt[MAX_PROMPT_LEN];
     construct_shell_prompt(shell_prompt);
     printf("%s", shell_prompt);
 
-    ///See man page of fgets(...)
     if (fgets(line, MAX_LINE, stdin) == NULL)
     {
         perror("fgets failed");
         exit(1);
     }
-    ///Remove newline (enter)
+    //Remove newline (enter)
     line[strlen(line) - 1] = '\0';
+}
+
+///Initialises lwd with the current working directory
+void init_lwd(char lwd[])
+{
+    if (getcwd(lwd, MAX_PROMPT_LEN - 6) == NULL) {
+        perror("getcwd failed");
+        lwd[0] = '\0';   // empty string if it fails
+    }
+}
+
+///Returns 1 if the command line is a cd command
+int is_cd(char line[])
+{
+    return strncmp(line, "cd", 2) == 0 && (line[2] == ' ' || line[2] == '\0');
+}
+
+///Built-in cd: handles cd, cd -, cd <dir> (including . and ..)
+void run_cd(char *args[], int argsc, char lwd[])
+{
+    char *target;
+
+    if (argsc > 2) {
+        fprintf(stderr, "cd: too many arguments\n");
+        return;
+    }
+
+    if (argsc == 1) {                         // plain "cd" goes home
+        target = getenv("HOME");
+        if (target == NULL) {
+            fprintf(stderr, "cd: HOME not set\n");
+            return;
+        }
+    } else if (strcmp(args[1], "-") == 0) {   // "cd -" goes to the previous folder
+        target = lwd;
+    } else {                                  // "cd folder", ".", ".."
+        target = args[1];
+    }
+
+    // Remember where we are now, before moving
+    char cwd[MAX_PROMPT_LEN - 6];
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        perror("getcwd failed");
+        return;
+    }
+
+    if (chdir(target) != 0) {
+        perror("cd");          // e.g. "cd: No such file or directory"
+        return;                // failed, so lwd stays as it was
+    }
+
+    strcpy(lwd, cwd);          // success: the old folder becomes the previous one
 }
 
 void parse_command(char line[], char *args[], int *argsc)

@@ -35,11 +35,14 @@ static inline void reap()
 }
 
 ///Shell I/O and related functions (add more as appropriate)
-void read_command_line(char line[]);
+void read_command_line(char line[], char lwd[]);
 void construct_shell_prompt(char shell_prompt[]);
 void parse_command(char line[], char *args[], int *argsc);
 int command_with_redirection(char line[]);
 int find_redirection(char *args[], int argsc);
+void init_lwd(char lwd[]);
+int is_cd(char line[]);
+void run_cd(char *args[], int argsc, char lwd[]);
 
 ///Child functions (add more as appropriate)
 void child(char *args[], int argsc);
