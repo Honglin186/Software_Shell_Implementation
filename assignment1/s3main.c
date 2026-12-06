@@ -21,24 +21,7 @@ int main(int argc, char *argv[]){
 
         read_command_line(line, lwd);
 
-        if(is_cd(line)){
-            parse_command(line, args, &argsc);
-            run_cd(args, argsc, lwd);
-        }
-        else if(command_with_pipes(line)){        ///Pipeline
-            launch_pipeline(line);
-        }
-        else if(command_with_redirection(line)){
-            //Command with redirection
-           parse_command(line, args, &argsc);
-           launch_program_with_redirection(args, argsc, STDIN_FILENO, NULL); 
-           reap();
-        }
-        else{
-           parse_command(line, args, &argsc);
-           launch_program(args, argsc, STDIN_FILENO, NULL);   
-           reap();
-        }
+        execute_batch(line, lwd);
     }
 
     return 0;

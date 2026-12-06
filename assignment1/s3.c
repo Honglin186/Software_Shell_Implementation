@@ -286,3 +286,87 @@ void launch_pipeline(char line[])
     while (wait(NULL) > 0)            // reap every child in the pipeline
         ;
 }
+
+int split_batch(char line[], char *commands[]){
+    int command_num = 0;
+    char *start = line;
+    char *p = line;
+    char quote = '\0';
+
+    while (*p != '\0') {
+        if (quote == '\0') {
+            if (*p == '"' || *p == '\''){
+                quote = *p;
+            }
+            else if (*p == ';') {
+                *p = '\0';
+                while (*start == ' ' || *start == '\t'){
+                    start++;
+                }
+                if (*start != '\0') {
+                    if (command_num >= MAX_ARGS - 1){
+                        fprintf(stderr, "Too many commands\n");
+                        return -1;
+                    }
+                    commands[command_num++] = start;
+                }
+                start = p + 1;
+            }
+        }
+        else if (*p == quote) {
+            quote = '\0';
+        }
+        p++;
+    }
+
+    if (quote != '\0'){
+        fprintf(stderr, "Unmatched quotation mark\n");
+        return -1;
+    }
+    while (*start == ' ' || *start == '\t'){
+        start++;
+    }
+    if (*start != '\0') {
+        if (command_num >= MAX_ARGS - 1) {
+            fprintf(stderr, "Too many commands\n");
+            return -1;
+        }
+        commands[command_num++] = start;
+    }
+    commands[command_num] = NULL;
+    return command_num;
+}
+
+
+void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN-6]){
+    char *commands[MAX_ARGS];
+    int argsc;
+    char *args[MAX_ARGS];
+    char buffer[MAX_LINE];
+    
+    int command_num = split_batch(line, commands);
+    for (int i = 0; i < command_num; i++){
+        strcpy(buffer, commands[i]);
+
+        if(is_cd(buffer)){
+            parse_command(buffer, args, &argsc);
+            run_cd(args, argsc, lwd);
+        }
+        else if(command_with_pipes(buffer)){
+            launch_pipeline(buffer);
+        }
+        else if(command_with_redirection(buffer)){
+            //Command with redirection
+           parse_command(buffer, args, &argsc);
+           launch_program_with_redirection(args, argsc, STDIN_FILENO, NULL); 
+           reap();
+        }
+        else{
+           parse_command(buffer, args, &argsc);
+           launch_program(args, argsc, STDIN_FILENO, NULL);   
+           reap();
+        }
+    }
+}
+
+

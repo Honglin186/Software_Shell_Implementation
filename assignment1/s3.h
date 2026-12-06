@@ -56,4 +56,6 @@ void connect_pipes(int in_fd, int out[]);
 void launch_program(char *args[], int argsc, int in_fd, int out[]);
 void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out[]);
 void launch_pipeline(char line[]);
+int split_batch(char line[], char *commands[]);
+void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN-6]);
 #endif
