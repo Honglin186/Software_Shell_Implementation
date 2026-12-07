@@ -196,7 +196,8 @@ void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out
         connect_pipes(in_fd, out);
         if (strcmp(op, "<") == 0) {
             child_with_input_redirected(args, filename);
-        } else {
+        } 
+        else{
             int append = (strcmp(op, ">>") == 0);
             child_with_output_redirected(args, filename, append);
         }
@@ -242,7 +243,7 @@ void connect_pipes(int in_fd, int out[])
 void launch_pipeline(char line[])
 {
     char *cmds[MAX_ARGS];
-    int ncmds = split_pipeline(line, cmds);
+    int ncmds = split_function(line, cmds,'|');
     char *args[MAX_ARGS];
     int argsc;
     int in_fd = STDIN_FILENO;         // first command reads from the terminal
@@ -287,23 +288,30 @@ void launch_pipeline(char line[])
         ;
 }
 
-int split_batch(char line[], char *commands[]){
+int split_function(char line[], char *commands[], char type){
     int command_num = 0;
+    int depth = 0;
     char *start = line;
     char *p = line;
     char quote = '\0';
 
-    while (*p != '\0') {
-        if (quote == '\0') {
+    while (*p != '\0'){
+        if (quote == '\0'){
             if (*p == '"' || *p == '\''){
                 quote = *p;
             }
-            else if (*p == ';') {
+            else if (*p == '('){
+                depth++;
+            }
+            else if(*p == ')'){
+                depth--;
+            }
+            else if (*p == type && depth == 0){
                 *p = '\0';
                 while (*start == ' ' || *start == '\t'){
                     start++;
                 }
-                if (*start != '\0') {
+                if (*start != '\0'){
                     if (command_num >= MAX_ARGS - 1){
                         fprintf(stderr, "Too many commands\n");
                         return -1;
@@ -313,7 +321,7 @@ int split_batch(char line[], char *commands[]){
                 start = p + 1;
             }
         }
-        else if (*p == quote) {
+        else if (*p == quote){
             quote = '\0';
         }
         p++;
@@ -326,8 +334,8 @@ int split_batch(char line[], char *commands[]){
     while (*start == ' ' || *start == '\t'){
         start++;
     }
-    if (*start != '\0') {
-        if (command_num >= MAX_ARGS - 1) {
+    if (*start != '\0'){
+        if (command_num >= MAX_ARGS - 1){
             fprintf(stderr, "Too many commands\n");
             return -1;
         }
@@ -344,7 +352,7 @@ void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN-6]){
     char *args[MAX_ARGS];
     char buffer[MAX_LINE];
     
-    int command_num = split_batch(line, commands);
+    int command_num = split_function(line, commands,';');
     for (int i = 0; i < command_num; i++){
         strcpy(buffer, commands[i]);
 
@@ -369,4 +377,71 @@ void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN-6]){
     }
 }
 
+int detect_subshell(char line[]){
+    char *p = line;
+    while(*p == ' ' || *p == '\t'){
+        p ++;
+    }
+    if (*p == '('){
+        return 1;
+    }
+    return 0;
+}
 
+int launch_subshellPipe(char line[], int in_fd, int out[]){
+    char *cmds[MAX_ARGS];
+    int ncmds = split_function(line, cmds,'|');
+    char *args[MAX_ARGS];
+    int argsc;
+
+    for (int i = 0; i < ncmds; i++) {
+        int pipefd[2];
+        int *out = NULL;              // last command writes to the terminal
+
+        if (i < ncmds) {          // every command except the last gets a pipe
+            if (pipe(pipefd) < 0) {
+                perror("pipe failed");
+                break;
+            }
+            out = pipefd;
+        }
+
+        if (detect_subshell(cmds[i]) == 1){
+            
+        }
+        else{
+
+        }
+
+
+
+
+
+
+        // check for < > >> before parse_command chops up the string
+        int redirect = command_with_redirection(cmds[i]);
+        parse_command(cmds[i], args, &argsc);
+
+        if (redirect) {
+            launch_program_with_redirection(args, argsc, in_fd, out);
+        } else {
+            launch_program(args, argsc, in_fd, out);
+        }
+
+        // Parent: close the ends it no longer needs
+        if (in_fd != STDIN_FILENO) {
+            close(in_fd);             // previous pipe's read end is now the child's
+        }
+        close(pipefd[1]);         // parent never writes into the pipe
+        in_fd = pipefd[0];        // next command reads from this pipe
+        
+    }
+
+    if (in_fd != STDIN_FILENO) {
+        close(in_fd);                 // tidy up if we stopped early
+    }
+
+    while (wait(NULL) > 0)            // reap every child in the pipeline
+        ;
+
+}
