@@ -1,6 +1,6 @@
 #include "s3.h"
 
-//Builds the prompt from the current working directory, e.g. [/home/nick/s3 s3]$
+//builds the prompt from the current working directory
 void construct_shell_prompt(char shell_prompt[])
 {
     char cwd[MAX_PROMPT_LEN - 7];
@@ -11,7 +11,7 @@ void construct_shell_prompt(char shell_prompt[])
     }
 }
 
-//Prints a shell prompt and reads input from the user
+//prints a shell prompt and reads input from the user
 void read_command_line(char line[])
 {
     char shell_prompt[MAX_PROMPT_LEN];
@@ -27,7 +27,7 @@ void read_command_line(char line[])
     line[strcspn(line, "\n")] = '\0';
 }
 
-///Initialises lwd with the current working directory
+///initialises lwd with the current working directory
 void init_lwd(char lwd[])
 {
     if (getcwd(lwd, MAX_PROMPT_LEN - 6) == NULL) {
@@ -93,7 +93,6 @@ void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
             args[0] = NULL;
             return;
         }
-        //Advance the read pointer before inserting the terminator.
         while(*p == ' ' || *p == '\t'){
             p++;
         }
@@ -102,7 +101,6 @@ void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
         if(unquoted_redirect){
             if(quoted || *redirect_pos != -1 ||
                (strcmp(word, "<") != 0 && strcmp(word, ">") != 0 && strcmp(word, ">>") != 0)){
-                //This shell supports only one separate redirection operator.
                 *redirect_pos = -2;
             }
             else{
@@ -114,7 +112,6 @@ void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
     args[*argsc] = NULL;
 }
 
-///Built-in cd: handles cd, cd -, cd <dir> (including . and ..)
 void run_cd(char *args[], int argsc, char lwd[])
 {
     char *target;
@@ -144,11 +141,11 @@ void run_cd(char *args[], int argsc, char lwd[])
     }
 
     if (chdir(target) != 0) {
-        perror("cd");          //e.g. "cd: No such file or directory"
-        return;                //failed, so lwd stays as it was
+        perror("cd");          
+        return;               
     }
 
-    strcpy(lwd, cwd);          //success: the old folder becomes the previous one
+    strcpy(lwd, cwd);          //the old folder becomes the previous one
 }
 
 char *find_top_level(char line[], char type){
@@ -182,7 +179,7 @@ char *find_top_level(char line[], char type){
 }
 
 
-//Launch related functions
+//launch related functions
 void child(char *args[])
 {
     execvp(args[ARG_PROGNAME], args);
@@ -190,7 +187,7 @@ void child(char *args[])
     exit(1);
 }
 
-//Child: send stdout into filename (truncate for >, append for >>), then exec
+//send stdout into filename, then exec
 void child_with_output_redirected(char *args[], char *filename, int append)
 {
     int flags = O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC);
@@ -206,7 +203,7 @@ void child_with_output_redirected(char *args[], char *filename, int append)
     exit(1);
 }
 
-//Child: read stdin from filename, then exec
+//read stdin from filename, then exec
 void child_with_input_redirected(char *args[], char *filename)
 {
     int fd = open(filename, O_RDONLY);
@@ -221,10 +218,7 @@ void child_with_input_redirected(char *args[], char *filename)
     exit(1);
 }
 
-void launch_program(char *args[], int argsc, int in_fd, int out[])
-{
-    //checks for if we need to exit immediately
-    //either nothing typed or 'exit' typed
+void launch_program(char *args[], int argsc, int in_fd, int out[]){
     if (argsc == 0) {
         return;
     }
@@ -240,7 +234,7 @@ void launch_program(char *args[], int argsc, int in_fd, int out[])
 }
 
 void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out[], int pos){
-    //Need an operator, a command before it, and a filename after it
+    //if we find unsupport or invalid commands
     if (pos < 1 || pos + 2 != argsc){
         fprintf(stderr, "s3: invalid redirection\n");
         return;
@@ -264,13 +258,13 @@ void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out
         }
     }
 }
-//Returns 1 if the command line contains a pipe
+//returns 1 if the command line contains a pipe
 int command_with_pipes(char line[])
 {
     return find_top_level(line, '|') != NULL;
 }
 
-//Child: connect stdin/stdout to pipe ends (if any) and close the spare copies
+//connect stdin/stdout to pipe ends and close the spare copies
 void connect_pipes(int in_fd, int out[])
 {
     if (in_fd != STDIN_FILENO) {      // read from the previous pipe
@@ -437,7 +431,7 @@ void launch_pipeline_with_lwd(char line[], char lwd[]){
             out = pipefd;
         }
 
-        //A stage can be a normal command or an entire subshell.
+        //a stage can be a normal command or an entire subshell.
         if(detect_subshell(cmds[i])){
             launch_subshell(cmds[i], lwd, in_fd, out);
         }
@@ -445,7 +439,7 @@ void launch_pipeline_with_lwd(char line[], char lwd[]){
             launch_command(cmds[i], lwd, in_fd, out, 1);
         }
 
-        //Parent closes its unused copies before starting the next stage.
+        //parent closes its unused copies before starting the next stage.
         if(in_fd != STDIN_FILENO){
             close(in_fd);
             in_fd = STDIN_FILENO;
@@ -460,7 +454,7 @@ void launch_pipeline_with_lwd(char line[], char lwd[]){
         close(in_fd);
     }
 
-    //All stages have now been started. It is safe to wait for them.
+    //all stages have now been started. It is safe to wait for them.
     wait_for_children();
 }
 

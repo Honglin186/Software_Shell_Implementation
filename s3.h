@@ -10,6 +10,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <errno.h>
 
 ///Constants for array sizes, defined for clarity and code readability
 #define MAX_LINE 1024
@@ -34,28 +35,35 @@ static inline void reap()
     wait(NULL);
 }
 
-///Shell I/O and related functions (add more as appropriate)
-void read_command_line(char line[], char lwd[]);
+//shell I/O
 void construct_shell_prompt(char shell_prompt[]);
-void parse_command(char line[], char *args[], int *argsc);
-int command_with_redirection(char line[]);
-int find_redirection(char *args[], int argsc);
+void read_command_line(char line[]);
 void init_lwd(char lwd[]);
-int is_cd(char line[]);
-void run_cd(char *args[], int argsc, char lwd[]);
-int command_with_pipes(char line[]);
-int split_pipeline(char line[], char *cmds[]);
 
-///Child functions (add more as appropriate)
-void child(char *args[], int argsc);
+//split commands
+void parse_words(char line[], char *args[], int *argsc, int *redirect_pos);
+char *find_top_level(char line[], char type);
+int command_with_pipes(char line[]);
+int split_function(char line[], char *commands[], char type);
+int detect_subshell(char line[]);
+char *remove_blank(char line[]);
+
+//child process
+void child(char *args[]);
 void child_with_output_redirected(char *args[], char *filename, int append);
 void child_with_input_redirected(char *args[], char *filename);
 void connect_pipes(int in_fd, int out[]);
+void wait_for_children(void);
 
-///Program launching functions (add more as appropriate)
+//main program launching functions
+void run_cd(char *args[], int argsc, char lwd[]);
 void launch_program(char *args[], int argsc, int in_fd, int out[]);
-void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out[]);
-void launch_pipeline(char line[]);
-int split_batch(char line[], char *commands[]);
-void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN-6]);
+void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out[], int pos);
+void launch_pipeline_with_lwd(char line[], char lwd[]);
+void launch_subshell(char line[], char lwd[], int in_fd, int out[]);
+void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeline);
+
+//main execution function
+void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN - 6]);
+
 #endif
