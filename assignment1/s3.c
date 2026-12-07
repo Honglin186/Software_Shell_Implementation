@@ -12,7 +12,7 @@ void construct_shell_prompt(char shell_prompt[])
 }
 
 //Prints a shell prompt and reads input from the user
-void read_command_line(char line[], char lwd[])
+void read_command_line(char line[])
 {
     char shell_prompt[MAX_PROMPT_LEN];
     construct_shell_prompt(shell_prompt);
@@ -24,7 +24,7 @@ void read_command_line(char line[], char lwd[])
         exit(1);
     }
     //Remove newline (enter)
-    line[strlen(line) - 1] = '\0';
+    line[strcspn(line, "\n")] = '\0';
 }
 
 ///Initialises lwd with the current working directory
@@ -39,7 +39,7 @@ void init_lwd(char lwd[])
 ///Returns 1 if the command line is a cd command
 int is_cd(char line[])
 {
-    return strncmp(line, "cd", 2) == 0 && (line[2] == ' ' || line[2] == '\0');
+    return strncmp(line, "cd", 2) == 0 && (line[2] == ' ' || line[2] == '\t' || line[2] == '\0');
 }
 
 ///Built-in cd: handles cd, cd -, cd <dir> (including . and ..)
@@ -77,19 +77,6 @@ void run_cd(char *args[], int argsc, char lwd[])
     }
 
     strcpy(lwd, cwd);          //success: the old folder becomes the previous one
-}
-
-void parse_command(char line[], char *args[], int *argsc)
-{
-    char *token = strtok(line, " ");
-    *argsc = 0;
-    while (token != NULL && *argsc < MAX_ARGS - 1)
-    {
-        args[(*argsc)++] = token;
-        token = strtok(NULL, " ");
-    }
-    
-    args[*argsc] = NULL; ///args must be null terminated
 }
 
 //returns 1 if the command contains a redirection operator (>, >> or <)
@@ -207,22 +194,6 @@ void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out
 int command_with_pipes(char line[])
 {
     return strchr(line, '|') != NULL;
-}
-
-//Splits line at each '|' into separate command strings; returns how many
-int split_pipeline(char line[], char *cmds[])
-{
-    int n = 0;
-    char *start = line;
-    char *bar;
-
-    while ((bar = strchr(start, '|')) != NULL && n < MAX_ARGS - 1) {
-        *bar = '\0';          // end this command where the '|' was
-        cmds[n++] = start;
-        start = bar + 1;      // next command starts after the '|'
-    }
-    cmds[n++] = start;        // the last command
-    return n;
 }
 
 //Child: connect stdin/stdout to pipe ends (if any) and close the spare copies
@@ -388,60 +359,211 @@ int detect_subshell(char line[]){
     return 0;
 }
 
-int launch_subshellPipe(char line[], int in_fd, int out[]){
+char *remove_blank(char line[]){
+    while(*line == ' ' || *line == '\t'){
+        line++;
+    }
+    char *end = line + strlen(line);
+    while(end > line && (end[-1] == ' ' || end[-1] == '\t')){
+        end--;
+    }
+    *end = '\0';
+    return line;
+}
+
+void launch_pipeline_with_lwd(char line[], char lwd[]){
     char *cmds[MAX_ARGS];
-    int ncmds = split_function(line, cmds,'|');
-    char *args[MAX_ARGS];
-    int argsc;
+    int ncmds = split_function(line, cmds, '|');
+    if(ncmds <= 0){
+        return;
+    }
 
-    for (int i = 0; i < ncmds; i++) {
+    int in_fd = STDIN_FILENO;
+
+    for(int i = 0; i < ncmds; i++){
         int pipefd[2];
-        int *out = NULL;              // last command writes to the terminal
+        int *out = NULL;
 
-        if (i < ncmds) {          // every command except the last gets a pipe
-            if (pipe(pipefd) < 0) {
+        if(i < ncmds - 1){
+            if(pipe(pipefd) < 0){
                 perror("pipe failed");
                 break;
             }
             out = pipefd;
         }
 
-        if (detect_subshell(cmds[i]) == 1){
-            
+        //A stage can be a normal command or an entire subshell.
+        if(detect_subshell(cmds[i])){
+            launch_subshell(cmds[i], lwd, in_fd, out);
         }
         else{
-
+            launch_command(cmds[i], lwd, in_fd, out, 1);
         }
 
-
-
-
-
-
-        // check for < > >> before parse_command chops up the string
-        int redirect = command_with_redirection(cmds[i]);
-        parse_command(cmds[i], args, &argsc);
-
-        if (redirect) {
-            launch_program_with_redirection(args, argsc, in_fd, out);
-        } else {
-            launch_program(args, argsc, in_fd, out);
+        //Parent closes its unused copies before starting the next stage.
+        if(in_fd != STDIN_FILENO){
+            close(in_fd);
+            in_fd = STDIN_FILENO;
         }
-
-        // Parent: close the ends it no longer needs
-        if (in_fd != STDIN_FILENO) {
-            close(in_fd);             // previous pipe's read end is now the child's
+        if(out != NULL){
+            close(pipefd[1]);
+            in_fd = pipefd[0];
         }
-        close(pipefd[1]);         // parent never writes into the pipe
-        in_fd = pipefd[0];        // next command reads from this pipe
-        
     }
 
-    if (in_fd != STDIN_FILENO) {
-        close(in_fd);                 // tidy up if we stopped early
+    if(in_fd != STDIN_FILENO){
+        close(in_fd);
     }
 
-    while (wait(NULL) > 0)            // reap every child in the pipeline
-        ;
+    //All stages have now been started. It is safe to wait for them.
+    wait_for_children();
+}
 
+void launch_subshell(char line[], char lwd[], int in_fd, int out[]){
+    line = remove_blank(line);
+
+    char *end = line + strlen(line) - 1;
+    *end = '\0';
+    char *inside = remove_blank(line + 1);
+    if(*inside == '\0'){
+        fprintf(stderr, "s3: empty subshell\n");
+        return;
+    }
+
+    pid_t pid = fork();
+    if(pid < 0){
+        perror("fork failed");
+    }
+    else if(pid == 0){
+        connect_pipes(in_fd, out);
+        execute_line(inside, lwd);
+        _exit(0);
+    }
+}
+
+void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeline){
+    char *args[MAX_ARGS];
+    int argsc;
+    int redirect_pos;
+
+    parse_words(line, args, &argsc, &redirect_pos);
+    if(argsc <= 0){
+        return;
+    }
+
+    int cd = strcmp(args[0], "cd") == 0;
+    int exit_command = strcmp(args[0], "exit") == 0;
+
+    if(redirect_pos != -1 && (cd || exit_command)){
+        fprintf(stderr, "s3: redirection of built-in commands is not supported\n");
+        return;
+    }
+
+    if(cd || exit_command){
+        if(in_pipeline){
+            pid_t pid = fork();
+            if(pid < 0){
+                perror("fork failed");
+                return;
+            }
+            if(pid == 0){
+                connect_pipes(in_fd, out);
+                if(cd){
+                    run_cd(args, argsc, lwd);
+                }
+                _exit(0);
+            }
+        }
+        else if(cd){
+            run_cd(args, argsc, lwd);
+        }
+        else{
+            exit(0);
+        }
+    }
+
+    if(redirect_pos != -1){
+        launch_redirection_at(args, argsc, in_fd, out, redirect_pos);
+    }
+    else{
+        launch_program(args, argsc, in_fd, out);
+    }
+}
+
+void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
+    char *p = line;
+    char *write = line;
+    *argsc = 0;
+    *redirect_pos = -1;
+
+    while(*p != '\0'){
+        while(*p == ' ' || *p == '\t'){
+            p++;
+        }
+
+        if(*argsc >= MAX_ARGS - 1){
+            fprintf(stderr, "s3: too many arguments\n");
+            *argsc = -1;
+            args[0] = NULL;
+            return;
+        }
+
+        char *word = write;
+        char quote = '\0';
+        int quoted = 0;
+        int unquoted_redirect = 0;
+
+        while(*p != '\0'){
+            if(quote == '\0' && (*p == ' ' || *p == '\t')){
+                break;
+            }
+            if(*p == '\\' && quote != '\'' && p[1] != '\0'){
+                //Inside double quotes, retain backslashes before ordinary letters.
+                if(quote == '\0' || p[1] == '"' || p[1] == '\\' || p[1] == '$' || p[1] == '`'){
+                    quoted = 1;
+                    p++;
+                    *write++ = *p++;
+                    continue;
+                }
+            }
+            if(quote == '\0' && (*p == '\'' || *p == '"')){
+                quote = *p++;
+                quoted = 1;
+            }
+            else if(quote != '\0' && *p == quote){
+                quote = '\0';
+                p++;
+            }
+            else{
+                if(quote == '\0' && (*p == '<' || *p == '>')){
+                    unquoted_redirect = 1;
+                }
+                *write++ = *p++;
+            }
+        }
+        if(quote != '\0'){
+            fprintf(stderr, "s3: unmatched quotation mark\n");
+            *argsc = -1;
+            args[0] = NULL;
+            return;
+        }
+        //Advance the read pointer before inserting the terminator.
+        while(*p == ' ' || *p == '\t'){
+            p++;
+        }
+        *write++ = '\0';
+
+        if(unquoted_redirect){
+            if(quoted || *redirect_pos != -1 ||
+               (strcmp(word, "<") != 0 && strcmp(word, ">") != 0 && strcmp(word, ">>") != 0)){
+                //This shell supports only one separate redirection operator.
+                *redirect_pos = -2;
+            }
+            else{
+                *redirect_pos = *argsc;
+            }
+        }
+        args[(*argsc)++] = word;
+    }
+    args[*argsc] = NULL;
 }
