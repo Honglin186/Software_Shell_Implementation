@@ -184,7 +184,7 @@ void child(char *args[])
 {
     execvp(args[ARG_PROGNAME], args);
     perror("exec failed");
-    exit(1);
+    _exit(1);
 }
 
 //send stdout into filename, then exec
@@ -194,13 +194,13 @@ void child_with_output_redirected(char *args[], char *filename, int append)
     int fd = open(filename, flags, 0644);
     if (fd < 0) {
         perror(filename);
-        exit(1);
+        _exit(1);
     }
     dup2(fd, STDOUT_FILENO);   // fd 1 now points at the file
     close(fd);                 // the spare copy isn't needed
     execvp(args[ARG_PROGNAME], args);
     perror("exec failed");
-    exit(1);
+    _exit(1);
 }
 
 //read stdin from filename, then exec
@@ -209,13 +209,13 @@ void child_with_input_redirected(char *args[], char *filename)
     int fd = open(filename, O_RDONLY);
     if (fd < 0) {
         perror(filename);
-        exit(1);
+        _exit(1);
     }
     dup2(fd, STDIN_FILENO);    // fd 0 now reads from the file
     close(fd);
     execvp(args[ARG_PROGNAME], args);
     perror("exec failed");
-    exit(1);
+    _exit(1);
 }
 
 void launch_program(char *args[], int argsc, int in_fd, int out[]){
@@ -314,6 +314,7 @@ int split_function(char line[], char *commands[], char type){
                     fprintf(stderr, "s3: empty command\n");
                     return -1;
                 }
+                
                 if (command_num >= MAX_ARGS - 1){
                     fprintf(stderr, "Too many commands\n");
                     return -1;
@@ -346,6 +347,10 @@ int split_function(char line[], char *commands[], char type){
             return -1;
         }
         commands[command_num++] = start;
+    }
+    else if(type == '|' && command_num > 0){
+        fprintf(stderr, "s3: missing command after pipe\n");
+        return -1;
     }
     commands[command_num] = NULL;
     return command_num;
