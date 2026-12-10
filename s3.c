@@ -1,5 +1,16 @@
 #include "s3.h"
 
+char shell_path[MAX_LINE];
+
+//stores absolute path so subshells find it after a cd
+void init_shell_path(char *argv0)
+{
+    if (realpath(argv0, shell_path) == NULL) {
+        strncpy(shell_path, argv0, MAX_LINE - 1);  
+        shell_path[MAX_LINE - 1] = '\0';
+    }
+}
+
 //builds the prompt from the current working directory
 void construct_shell_prompt(char shell_prompt[])
 {
@@ -480,8 +491,11 @@ void launch_subshell(char line[], char lwd[], int in_fd, int out[]){
     }
     else if(pid == 0){
         connect_pipes(in_fd, out);
-        execute_batch(inside, lwd);
-        _exit(0);
+        //load new copy of s3 and give commands from inside the brackets
+        char *sub_argv[] = {shell_path, "-c", inside, NULL};
+        execvp(shell_path, sub_argv);
+        perror("exec failed");
+        _exit(1);
     }
 }
 

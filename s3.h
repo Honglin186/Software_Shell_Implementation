@@ -63,7 +63,11 @@ void launch_pipeline_with_lwd(char line[], char lwd[]);
 void launch_subshell(char line[], char lwd[], int in_fd, int out[]);
 void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeline);
 
+//absolute path of  running s3 binary, to launch subshells
+extern char shell_path[MAX_LINE];
+
 //main execution function
 void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN - 6]);
+void init_shell_path(char *argv0);
 
 #endif
