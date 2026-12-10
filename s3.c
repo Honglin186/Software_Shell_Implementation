@@ -47,7 +47,7 @@ void init_lwd(char lwd[])
     }
 }
 
-void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
+void parse_words(char line[], char *args[], int *argsc, int *redirect_pos, int has_glob[]){
     char *p = line;
     char *write = line;
     *argsc = 0;
@@ -69,6 +69,7 @@ void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
         char quote = '\0';
         int quoted = 0;
         int unquoted_redirect = 0;
+        int wildcard = 0;
 
         while(*p != '\0'){
             if(quote == '\0' && (*p == ' ' || *p == '\t')){
@@ -95,6 +96,9 @@ void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
                 if(quote == '\0' && (*p == '<' || *p == '>')){
                     unquoted_redirect = 1;
                 }
+                if(quote == '\0' && (*p == '*' || *p == '?' || *p == '[')){
+                    wildcard = 1;
+                }
                 *write++ = *p++;
             }
         }
@@ -118,6 +122,7 @@ void parse_words(char line[], char *args[], int *argsc, int *redirect_pos){
                 *redirect_pos = *argsc;
             }
         }
+        has_glob[*argsc] = wildcard;
         args[(*argsc)++] = word;
     }
     args[*argsc] = NULL;
@@ -499,15 +504,31 @@ void launch_subshell(char line[], char lwd[], int in_fd, int out[]){
     }
 }
 
+///Parses a command, expands wildcards, runs it, then frees glob memory
 void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeline){
     char *args[MAX_ARGS];
+    int has_glob[MAX_ARGS];
     int argsc;
     int redirect_pos;
+    glob_t gl;
+    memset(&gl, 0, sizeof(gl));   // so globfree is safe even if glob is never called
 
-    parse_words(line, args, &argsc, &redirect_pos);
+    parse_words(line, args, &argsc, &redirect_pos, has_glob);
     if(argsc <= 0){
         return;
     }
+
+    if(expand_globs(args, &argsc, &redirect_pos, has_glob, &gl) == 0){
+        dispatch_command(args, argsc, redirect_pos, lwd, in_fd, out, in_pipeline);
+    }
+
+    if(gl.gl_pathv != NULL){
+        globfree(&gl);
+    }
+}
+
+///Runs an already-parsed command: built-ins, redirection or a normal program
+void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int in_fd, int out[], int in_pipeline){
 
     int cd = strcmp(args[0], "cd") == 0;
     int exit_command = strcmp(args[0], "exit") == 0;
@@ -547,4 +568,50 @@ void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeli
     else{
         launch_program(args, argsc, in_fd, out);
     }
+}
+
+int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], glob_t *gl){
+    char *expanded[MAX_ARGS];
+    int n = 0;
+    int new_redirect = *redirect_pos;
+    int used_glob = 0;
+
+    for(int i = 0; i < *argsc; i++){
+        if(i == *redirect_pos){
+            new_redirect = n;       
+        }
+        int before_redirect = (*redirect_pos < 0 || i < *redirect_pos);
+
+        if(has_glob[i] && before_redirect){
+            size_t start = used_glob ? gl->gl_pathc : 0;
+            int flags = GLOB_NOCHECK | (used_glob ? GLOB_APPEND : 0);
+            if(glob(args[i], flags, NULL, gl) != 0){
+                fprintf(stderr, "s3: could not expand %s\n", args[i]);
+                return -1;
+            }
+            used_glob = 1;
+            for(size_t j = start; j < gl->gl_pathc; j++){   
+                if(n >= MAX_ARGS - 1){
+                    fprintf(stderr, "s3: too many arguments\n");
+                    return -1;
+                }
+                expanded[n++] = gl->gl_pathv[j];
+            }
+        }
+        else{
+            if(n >= MAX_ARGS - 1){
+                fprintf(stderr, "s3: too many arguments\n");
+                return -1;
+            }
+            expanded[n++] = args[i];
+        }
+    }
+
+    for(int i = 0; i < n; i++){
+        args[i] = expanded[i];
+    }
+    args[n] = NULL;
+    *argsc = n;
+    *redirect_pos = new_redirect;
+    return 0;
 }

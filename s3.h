@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <errno.h>
+#include <glob.h>
 
 ///Constants for array sizes, defined for clarity and code readability
 #define MAX_LINE 1024
@@ -41,7 +42,8 @@ void read_command_line(char line[]);
 void init_lwd(char lwd[]);
 
 //split commands
-void parse_words(char line[], char *args[], int *argsc, int *redirect_pos);
+void parse_words(char line[], char *args[], int *argsc, int *redirect_pos, int has_glob[]);
+int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], glob_t *gl);
 char *find_top_level(char line[], char type);
 int command_with_pipes(char line[]);
 int split_function(char line[], char *commands[], char type);
@@ -62,6 +64,7 @@ void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out
 void launch_pipeline_with_lwd(char line[], char lwd[]);
 void launch_subshell(char line[], char lwd[], int in_fd, int out[]);
 void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeline);
+void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int in_fd, int out[], int in_pipeline);
 
 //absolute path of  running s3 binary, to launch subshells
 extern char shell_path[MAX_LINE];
