@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 #include <glob.h>
+#include <signal.h>
 
 ///Constants for array sizes, defined for clarity and code readability
 #define MAX_LINE 1024
@@ -40,6 +41,8 @@ static inline void reap()
 void construct_shell_prompt(char shell_prompt[]);
 void read_command_line(char line[]);
 void init_lwd(char lwd[]);
+void handle_sigint(int sig);
+void setup_signals(void);
 
 //split commands
 void parse_words(char line[], char *args[], int *argsc, int *redirect_pos, int has_glob[]);

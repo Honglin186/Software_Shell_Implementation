@@ -17,6 +17,9 @@ int main(int argc, char *argv[]){
         return 0;
     }
 
+    //Ctrl+C stops the running command, not the shell
+    setup_signals();
+
     while (1) {
         read_command_line(line);
         execute_batch(line, lwd);

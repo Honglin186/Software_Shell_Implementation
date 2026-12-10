@@ -22,15 +22,48 @@ void construct_shell_prompt(char shell_prompt[])
     }
 }
 
-//prints a shell prompt and reads input from the user
+//1 while the shell is waiting at its prompt, 0 while a command runs
+static volatile sig_atomic_t at_prompt = 0;
+
+static char current_prompt[MAX_PROMPT_LEN];
+
+void handle_sigint(int sig)
+{
+    (void)sig;
+    write(STDOUT_FILENO, "\n", 1);
+    if (at_prompt) {
+        write(STDOUT_FILENO, current_prompt, strlen(current_prompt));
+    }
+}
+
+void setup_signals(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handle_sigint;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;   //restart fgets/waitpid instead of failing
+    if (sigaction(SIGINT, &sa, NULL) < 0) {
+        perror("sigaction failed");
+    }
+}
+
 void read_command_line(char line[])
 {
-    char shell_prompt[MAX_PROMPT_LEN];
-    construct_shell_prompt(shell_prompt);
-    printf("%s", shell_prompt);
+    construct_shell_prompt(current_prompt);
+    printf("%s", current_prompt);
+    fflush(stdout);
 
-    if (fgets(line, MAX_LINE, stdin) == NULL)
+    at_prompt = 1;
+    char *result = fgets(line, MAX_LINE, stdin);
+    at_prompt = 0;
+
+    if (result == NULL)
     {
+        if (feof(stdin)) {   //Ctrl+D or end of input: leave quietly
+            printf("\n");
+            exit(0);
+        }
         perror("fgets failed");
         exit(1);
     }
@@ -590,7 +623,7 @@ int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], gl
                 return -1;
             }
             used_glob = 1;
-            for(size_t j = start; j < gl->gl_pathc; j++){   
+            for(size_t j = start; j < gl->gl_pathc; j++){    
                 if(n >= MAX_ARGS - 1){
                     fprintf(stderr, "s3: too many arguments\n");
                     return -1;
