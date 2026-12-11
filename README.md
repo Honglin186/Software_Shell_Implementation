@@ -1,7 +1,7 @@
 # s3 — Software Systems Shell
 
 ELEC50014 Software Systems, Assignment 1
-Authors — *[Your name]* and *[Partner's name]*
+Authors — Nicky Wang 02693948 and Honglin Zheng 02670962
 
 A simple Unix-style shell written in C. It runs programs, handles input and output redirection, supports `cd` as a built-in, and connects commands with pipes.
 

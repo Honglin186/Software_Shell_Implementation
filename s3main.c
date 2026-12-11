@@ -22,7 +22,10 @@ int main(int argc, char *argv[]){
 
     while (1) {
         read_command_line(line);
+        if (expand_history(line) != 0) {
+            continue;           //e.g. !99 when there is no command 99
+        }
+        add_history(line);      //saved before execute_batch splits the line up
         execute_batch(line, lwd);
     }
-    return 0;
 }

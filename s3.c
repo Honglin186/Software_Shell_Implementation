@@ -560,18 +560,19 @@ void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeli
     }
 }
 
-///Runs an already-parsed command: built-ins, redirection or a normal program
+//Runs an already-parsed command: built-ins, redirection or a normal program
 void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int in_fd, int out[], int in_pipeline){
 
     int cd = strcmp(args[0], "cd") == 0;
     int exit_command = strcmp(args[0], "exit") == 0;
+    int history_command = strcmp(args[0], "history") == 0;         
 
-    if(redirect_pos != -1 && (cd || exit_command)){
+    if(redirect_pos != -1 && (cd || exit_command || history_command)){    
         fprintf(stderr, "s3: redirection of built-in commands is not supported\n");
         return;
     }
 
-    if(cd || exit_command){
+    if(cd || exit_command || history_command){          
         if(in_pipeline){
             pid_t pid = fork();
             if(pid < 0){
@@ -583,11 +584,18 @@ void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int
                 if(cd){
                     run_cd(args, argsc, lwd);
                 }
+                else if(history_command){      
+                    print_history();
+                    fflush(stdout);  
+                }
                 _exit(0);
             }
         }
         else if(cd){
             run_cd(args, argsc, lwd);
+        }
+        else if(history_command){  
+            print_history();
         }
         else{
             exit(0);
@@ -595,7 +603,7 @@ void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int
         return;
     }
 
-    if(redirect_pos != -1){
+    if(redirect_pos != -1){                  
         launch_program_with_redirection(args, argsc, in_fd, out, redirect_pos);
     }
     else{
@@ -646,5 +654,72 @@ int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], gl
     args[n] = NULL;
     *argsc = n;
     *redirect_pos = new_redirect;
+    return 0;
+}
+
+//Past command lines
+static char history[MAX_HISTORY][MAX_LINE];
+
+//Total number of commands entered so far
+static int history_count = 0;
+
+//Saves a command line to the history
+void add_history(const char line[])
+{
+    const char *p = line;
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    if (*p == '\0') {
+        return;
+    }
+    int slot = history_count % MAX_HISTORY;
+    strncpy(history[slot], line, MAX_LINE - 1);
+    history[slot][MAX_LINE - 1] = '\0';
+    history_count++;
+}
+
+//Prints the stored history
+void print_history(void)
+{
+    int first = (history_count > MAX_HISTORY) ? history_count - MAX_HISTORY : 0;
+    for (int i = first; i < history_count; i++) {
+        printf("%5d  %s\n", i + 1, history[i % MAX_HISTORY]);
+    }
+}
+
+int expand_history(char line[])
+{
+    char *p = line;
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    if (*p != '!') {
+        return 0;    
+    }
+
+    int n;
+    if (strcmp(p, "!!") == 0) {
+        n = history_count;  
+    }
+    else {
+        char *end;
+        long value = strtol(p + 1, &end, 10);
+        if (end == p + 1 || *end != '\0') {
+            fprintf(stderr, "s3: %s: event not found\n", p);
+            return -1;
+        }
+        n = (value < 0) ? history_count + (int)value + 1 : (int)value;
+    }
+
+    int oldest = (history_count > MAX_HISTORY) ? history_count - MAX_HISTORY + 1 : 1;
+    if (n < oldest || n > history_count) {
+        fprintf(stderr, "s3: %s: event not found\n", p);
+        return -1;
+    }
+
+    strcpy(line, history[(n - 1) % MAX_HISTORY]);
+    printf("%s\n", line);   
+    fflush(stdout);
     return 0;
 }

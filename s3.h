@@ -18,6 +18,7 @@
 #define MAX_LINE 1024
 #define MAX_ARGS 128
 #define MAX_PROMPT_LEN 256
+#define MAX_HISTORY 100
 
 ///Enum for readable argument indices (use where required)
 enum ArgIndex
@@ -43,6 +44,11 @@ void read_command_line(char line[]);
 void init_lwd(char lwd[]);
 void handle_sigint(int sig);
 void setup_signals(void);
+
+//command history
+void add_history(const char line[]);
+void print_history(void);
+int expand_history(char line[]);
 
 //split commands
 void parse_words(char line[], char *args[], int *argsc, int *redirect_pos, int has_glob[]);
