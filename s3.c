@@ -49,6 +49,10 @@ void setup_signals(void){
     if (sigaction(SIGINT, &sa, NULL) < 0) {
         perror("sigaction failed");
     }
+    if (sigaction(SIGQUIT, &sa, NULL) < 0) {   //Ctrl+\ : same treatment as Ctrl+C
+        perror("sigaction failed");
+    }
+
 }
 
 void read_command_line(char line[]){
@@ -204,8 +208,8 @@ void run_cd(char *args[], int argsc, char lwd[]){
     }
 
     if (chdir(target) != 0) {
-        perror("cd");          
-        return;               
+        perror("cd");
+        return;
     }
 
     strcpy(lwd, cwd);          //the old folder becomes the previous one
@@ -283,6 +287,7 @@ void launch_program(char *args[], int argsc, int in_fd, int out[]){
         return;
     }
 
+    fflush(stdout);   //so pending output is not copied into the child
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork failed");
@@ -304,6 +309,7 @@ void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out
     char *filename = args[pos + 1];
     args[pos] = NULL;              //cut the command off at the operator
 
+    fflush(stdout);   //so pending output is not copied into the child
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork failed");
@@ -311,7 +317,7 @@ void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out
         connect_pipes(in_fd, out);
         if (strcmp(op, "<") == 0) {
             child_with_input_redirected(args, filename);
-        } 
+        }
         else{
             int append = (strcmp(op, ">>") == 0);
             child_with_output_redirected(args, filename, append);
@@ -372,9 +378,9 @@ int split_function(char line[], char *commands[], char type){
                     fprintf(stderr, "s3: empty command\n");
                     return -1;
                 }
-                
+
                 if (command_num >= MAX_CMDS - 1){
-                    fprintf(stderr, "Too many commands\n");
+                    fprintf(stderr, "s3: too many commands\n");
                     return -1;
                 }
 
@@ -393,7 +399,7 @@ int split_function(char line[], char *commands[], char type){
     return -1;
     }
     if (quote != '\0'){
-        fprintf(stderr, "Unmatched quotation mark\n");
+        fprintf(stderr, "s3: unmatched quotation mark\n");
         return -1;
     }
     while (*start == ' ' || *start == '\t'){
@@ -401,7 +407,7 @@ int split_function(char line[], char *commands[], char type){
     }
     if (*start != '\0'){
         if (command_num >= MAX_CMDS - 1){
-            fprintf(stderr, "Too many commands\n");
+            fprintf(stderr, "s3: too many commands\n");
             return -1;
         }
         commands[command_num++] = start;
@@ -540,6 +546,7 @@ void launch_subshell(char line[], char lwd[], int in_fd, int out[]){
         return;
     }
 
+    fflush(stdout);   //so pending output is not copied into the child
     pid_t pid = fork();
     if(pid < 0){
         perror("fork failed");
@@ -583,15 +590,16 @@ void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int
 
     int cd = strcmp(args[0], "cd") == 0;
     int exit_command = strcmp(args[0], "exit") == 0;
-    int history_command = strcmp(args[0], "history") == 0;         
+    int history_command = strcmp(args[0], "history") == 0;
 
-    if(redirect_pos != -1 && (cd || exit_command || history_command)){    
+    if(redirect_pos != -1 && (cd || exit_command || history_command)){
         fprintf(stderr, "s3: redirection of built-in commands is not supported\n");
         return;
     }
 
-    if(cd || exit_command || history_command){          
+    if(cd || exit_command || history_command){
         if(in_pipeline){
+            fflush(stdout);   //so pending output is not copied into the child
             pid_t pid = fork();
             if(pid < 0){
                 perror("fork failed");
@@ -602,9 +610,9 @@ void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int
                 if(cd){
                     run_cd(args, argsc, lwd);
                 }
-                else if(history_command){      
+                else if(history_command){
                     print_history();
-                    fflush(stdout);  
+                    fflush(stdout);
                 }
                 _exit(0);
             }
@@ -612,16 +620,17 @@ void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int
         else if(cd){
             run_cd(args, argsc, lwd);
         }
-        else if(history_command){  
+        else if(history_command){
             print_history();
+            fflush(stdout);
         }
         else{
-            exit(0);
+            exit(argsc > 1 ? atoi(args[1]) : 0);
         }
         return;
     }
 
-    if(redirect_pos != -1){                  
+    if(redirect_pos != -1){
         launch_program_with_redirection(args, argsc, in_fd, out, redirect_pos);
     }
     else{
@@ -637,7 +646,7 @@ int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], gl
 
     for(int i = 0; i < *argsc; i++){
         if(i == *redirect_pos){
-            new_redirect = n;       
+            new_redirect = n;
         }
         int before_redirect = (*redirect_pos < 0 || i < *redirect_pos);
 
@@ -649,7 +658,7 @@ int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], gl
                 return -1;
             }
             used_glob = 1;
-            for(size_t j = start; j < gl->gl_pathc; j++){    
+            for(size_t j = start; j < gl->gl_pathc; j++){
                 if(n >= MAX_ARGS - 1){
                     fprintf(stderr, "s3: too many arguments\n");
                     return -1;
@@ -710,17 +719,19 @@ int expand_history(char line[]){
         p++;
     }
     if (*p != '!') {
-        return 0;    
+        return 0;
     }
 
     int n;
     if (strcmp(p, "!!") == 0) {
-        n = history_count;  
+        n = history_count;
     }
     else {
         char *end;
         long value = strtol(p + 1, &end, 10);
-        if (end == p + 1 || *end != '\0') {
+        //reject numbers outside the history before converting to int,
+        //so a huge number can't wrap round to a valid one
+        if (end == p + 1 || *end != '\0' || value > history_count || value < -history_count) {
             fprintf(stderr, "s3: %s: event not found\n", p);
             return -1;
         }
@@ -734,7 +745,7 @@ int expand_history(char line[]){
     }
 
     strcpy(line, history[(n - 1) % MAX_HISTORY]);
-    printf("%s\n", line);   
+    printf("%s\n", line);
     fflush(stdout);
     return 0;
 }
@@ -769,8 +780,13 @@ int validate_line(char line[]){
 int validate_command(char cmd[]){
     if (detect_subshell(cmd)) {
         char *inner = remove_blank(cmd);
-        inner[strlen(inner) - 1] = '\0';    
-        inner++;                           
+        char *close = matching_paren(inner);
+        if (close == NULL || close[1] != '\0') {
+            fprintf(stderr, "s3: syntax error: unexpected text after ')'\n");
+            return -1;
+        }
+        *close = '\0';                        //drop the closing ')'
+        inner++;                              //drop the opening '('
         if (*remove_blank(inner) == '\0') {
             fprintf(stderr, "s3: empty subshell\n");
             return -1;
@@ -778,13 +794,23 @@ int validate_command(char cmd[]){
         return validate_line(inner);          //check inside the brackets too
     }
 
+    if (find_unquoted(cmd, "&") != NULL) {
+        fprintf(stderr, "s3: '&' and '&&' are not supported\n");
+        return -1;
+    }
+
+    char *bracket = find_unquoted(cmd, "()");
+    if (bracket != NULL) {
+        fprintf(stderr, "s3: syntax error near unexpected '%c'\n", *bracket);
+        return -1;
+    }
     char *args[MAX_ARGS];
     int has_glob[MAX_ARGS];
     int argsc;
     int redirect_pos;
     parse_words(cmd, args, &argsc, &redirect_pos, has_glob);
     if (argsc < 0) {
-        return -1;                
+        return -1;
     }
     if (redirect_pos == -1) {
         return 0;                             //no redirection to check
@@ -793,10 +819,43 @@ int validate_command(char cmd[]){
         fprintf(stderr, "s3: invalid redirection\n");
         return -1;
     }
-    if (strcmp(args[0], "cd") == 0 || strcmp(args[0], "exit") == 0 ||
-        strcmp(args[0], "history") == 0) {
-        fprintf(stderr, "s3: redirection of built-in commands is not supported\n");
-        return -1;
-    }
     return 0;
+}
+
+///Returns a pointer to the first character of s that is in chars and is not
+///inside quotes or escaped with a backslash, or NULL if there is none
+char *find_unquoted(char s[], const char *chars){
+    char quote = '\0';
+    for (char *p = s; *p != '\0'; p++) {
+        if (*p == '\\' && quote != '\'' && p[1] != '\0') {
+            p++;                              //skip the escaped character
+        }
+        else if (quote != '\0') {
+            if (*p == quote) {
+                quote = '\0';
+            }
+        }
+        else if (*p == '\'' || *p == '"') {
+            quote = *p;
+        }
+        else if (strchr(chars, *p) != NULL) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
+///Returns a pointer to the ')' that closes the '(' at s[0], ignoring brackets
+///inside quotes or after a backslash, or NULL if it is never closed
+char *matching_paren(char s[]){
+    int depth = 0;
+    char *p = s;
+    while ((p = find_unquoted(p, "()")) != NULL) {
+        depth += (*p == '(') ? 1 : -1;
+        if (depth == 0) {
+            return p;
+        }
+        p++;
+    }
+    return NULL;
 }

@@ -31,15 +31,6 @@ enum ArgIndex
     ARG_3,
 };
 
-///With inline functions, the compiler replaces the function call 
-///with the actual function code;
-///inline improves speed and readability; meant for short functions (a few lines).
-///the static here avoids linker errors from multiple definitions (needed with inline).
-static inline void reap()
-{
-    wait(NULL);
-}
-
 //shell I/O
 void construct_shell_prompt(char shell_prompt[]);
 void read_command_line(char line[]);
@@ -84,6 +75,8 @@ extern char shell_path[MAX_PATH_LEN];
 void execute_batch(char line[], char lwd[]);
 int validate_line(char line[]);
 int validate_command(char cmd[]);
+char *find_unquoted(char s[], const char *chars);
+char *matching_paren(char s[]);
 void init_shell_path(char *argv0);
 
 #endif

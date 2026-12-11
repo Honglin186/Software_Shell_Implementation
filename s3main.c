@@ -28,6 +28,10 @@ int main(int argc, char *argv[]){
     //Ctrl+C stops the running command, not the shell
     setup_signals();
 
+    //read stdin one byte at a time, so the shell never takes input
+    //meant for a command it runs (e.g. when commands are piped into s3)
+    setvbuf(stdin, NULL, _IONBF, 0);
+
     while (1) {
         read_command_line(line);
         if (expand_history(line) != 0) {
