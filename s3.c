@@ -625,7 +625,22 @@ void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int
             fflush(stdout);
         }
         else{
-            exit(argsc > 1 ? atoi(args[1]) : 0);
+            if(argsc > 2){
+                fprintf(stderr, "s3: exit: too many arguments\n");
+                return;
+            }
+            int code = 0;
+            if(argsc == 2){
+                char *end;
+                errno = 0;
+                long n = strtol(args[1], &end, 10);
+                if(args[1][0] == '\0' || *end != '\0' || errno == ERANGE){
+                    fprintf(stderr, "s3: exit: %s: numeric argument required\n", args[1]);
+                    exit(2);
+                }
+                code = (int)(n & 0xFF);
+            }
+            exit(code);
         }
         return;
     }
@@ -649,8 +664,9 @@ int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], gl
             new_redirect = n;
         }
         int before_redirect = (*redirect_pos < 0 || i < *redirect_pos);
+        int is_target = (*redirect_pos >= 0 && i == *redirect_pos + 1);
 
-        if(has_glob[i] && before_redirect){
+        if(has_glob[i] && (before_redirect || is_target)){
             size_t start = used_glob ? gl->gl_pathc : 0;
             int flags = GLOB_NOCHECK | (used_glob ? GLOB_APPEND : 0);
             if(glob(args[i], flags, NULL, gl) != 0){
@@ -658,6 +674,10 @@ int expand_globs(char *args[], int *argsc, int *redirect_pos, int has_glob[], gl
                 return -1;
             }
             used_glob = 1;
+            if(is_target && gl->gl_pathc - start > 1){
+                fprintf(stderr, "s3: %s: ambiguous redirect\n", args[i]);
+                return -1;
+            }
             for(size_t j = start; j < gl->gl_pathc; j++){
                 if(n >= MAX_ARGS - 1){
                     fprintf(stderr, "s3: too many arguments\n");
