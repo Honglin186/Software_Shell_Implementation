@@ -1,24 +1,29 @@
 #include "s3.h"
 
-char shell_path[MAX_LINE];
+char shell_path[MAX_PATH_LEN];
 
 //stores absolute path so subshells find it after a cd
-void init_shell_path(char *argv0)
-{
+void init_shell_path(char *argv0){
     if (realpath(argv0, shell_path) == NULL) {
-        strncpy(shell_path, argv0, MAX_LINE - 1);  
-        shell_path[MAX_LINE - 1] = '\0';
+        strncpy(shell_path, argv0, MAX_PATH_LEN - 1);
+        shell_path[MAX_PATH_LEN - 1] = '\0';
     }
 }
 
-//builds the prompt from the current working directory
-void construct_shell_prompt(char shell_prompt[])
-{
-    char cwd[MAX_PROMPT_LEN - 7];
-    if (getcwd(cwd, sizeof(cwd)) != NULL) {
-        snprintf(shell_prompt, MAX_PROMPT_LEN, "[%s s3]$ ", cwd);
-    } else {
+void construct_shell_prompt(char shell_prompt[]){
+    char cwd[MAX_PATH_LEN];
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
         strcpy(shell_prompt, "[s3]$ ");   //fallback if getcwd fails
+        return;
+    }
+
+    int room = MAX_PROMPT_LEN - 8;
+    int len = (int)strlen(cwd);
+    if (len <= room) {
+        snprintf(shell_prompt, MAX_PROMPT_LEN, "[%.*s s3]$ ", len, cwd);
+    } else {
+        int keep = room - 3;
+        snprintf(shell_prompt, MAX_PROMPT_LEN, "[...%.*s s3]$ ", keep, cwd + len - keep);
     }
 }
 
@@ -27,8 +32,7 @@ static volatile sig_atomic_t at_prompt = 0;
 
 static char current_prompt[MAX_PROMPT_LEN];
 
-void handle_sigint(int sig)
-{
+void handle_sigint(int sig){
     (void)sig;
     write(STDOUT_FILENO, "\n", 1);
     if (at_prompt) {
@@ -36,8 +40,7 @@ void handle_sigint(int sig)
     }
 }
 
-void setup_signals(void)
-{
+void setup_signals(void){
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = handle_sigint;
@@ -48,8 +51,7 @@ void setup_signals(void)
     }
 }
 
-void read_command_line(char line[])
-{
+void read_command_line(char line[]){
     construct_shell_prompt(current_prompt);
     printf("%s", current_prompt);
     fflush(stdout);
@@ -67,14 +69,27 @@ void read_command_line(char line[])
         perror("fgets failed");
         exit(1);
     }
-    //Remove newline (enter)
-    line[strcspn(line, "\n")] = '\0';
+    //if fgets stopped before the newline, the line may be longer than the buffer
+    char *newline = strchr(line, '\n');
+    if (newline != NULL) {
+        *newline = '\0';          //normal case: remove the newline (enter)
+    }
+    else if (!feof(stdin)) {
+        int c = getchar();
+        if (c != '\n' && c != EOF) {
+            //too long: throw away the rest of the line so none of it runs
+            while (c != '\n' && c != EOF) {
+                c = getchar();
+            }
+            fprintf(stderr, "s3: line too long (maximum %d characters)\n", MAX_LINE - 1);
+            line[0] = '\0';
+        }
+    }
 }
 
 ///initialises lwd with the current working directory
-void init_lwd(char lwd[])
-{
-    if (getcwd(lwd, MAX_PROMPT_LEN - 6) == NULL) {
+void init_lwd(char lwd[]){
+    if (getcwd(lwd, MAX_PATH_LEN) == NULL) {
         perror("getcwd failed");
         lwd[0] = '\0';   // empty string if it fails
     }
@@ -161,8 +176,7 @@ void parse_words(char line[], char *args[], int *argsc, int *redirect_pos, int h
     args[*argsc] = NULL;
 }
 
-void run_cd(char *args[], int argsc, char lwd[])
-{
+void run_cd(char *args[], int argsc, char lwd[]){
     char *target;
 
     if (argsc > 2) {
@@ -183,7 +197,7 @@ void run_cd(char *args[], int argsc, char lwd[])
     }
 
     //Remember where we are now, before moving
-    char cwd[MAX_PROMPT_LEN - 6];
+    char cwd[MAX_PATH_LEN];
     if (getcwd(cwd, sizeof(cwd)) == NULL) {
         perror("getcwd failed");
         return;
@@ -229,16 +243,14 @@ char *find_top_level(char line[], char type){
 
 
 //launch related functions
-void child(char *args[])
-{
+void child(char *args[]){
     execvp(args[ARG_PROGNAME], args);
     perror("exec failed");
     _exit(1);
 }
 
 //send stdout into filename, then exec
-void child_with_output_redirected(char *args[], char *filename, int append)
-{
+void child_with_output_redirected(char *args[], char *filename, int append){
     int flags = O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC);
     int fd = open(filename, flags, 0644);
     if (fd < 0) {
@@ -253,8 +265,7 @@ void child_with_output_redirected(char *args[], char *filename, int append)
 }
 
 //read stdin from filename, then exec
-void child_with_input_redirected(char *args[], char *filename)
-{
+void child_with_input_redirected(char *args[], char *filename){
     int fd = open(filename, O_RDONLY);
     if (fd < 0) {
         perror(filename);
@@ -308,14 +319,12 @@ void launch_program_with_redirection(char *args[], int argsc, int in_fd, int out
     }
 }
 //returns 1 if the command line contains a pipe
-int command_with_pipes(char line[])
-{
+int command_with_pipes(char line[]){
     return find_top_level(line, '|') != NULL;
 }
 
 //connect stdin/stdout to pipe ends and close the spare copies
-void connect_pipes(int in_fd, int out[])
-{
+void connect_pipes(int in_fd, int out[]){
     if (in_fd != STDIN_FILENO) {      // read from the previous pipe
         dup2(in_fd, STDIN_FILENO);
         close(in_fd);
@@ -364,7 +373,7 @@ int split_function(char line[], char *commands[], char type){
                     return -1;
                 }
                 
-                if (command_num >= MAX_ARGS - 1){
+                if (command_num >= MAX_CMDS - 1){
                     fprintf(stderr, "Too many commands\n");
                     return -1;
                 }
@@ -391,7 +400,7 @@ int split_function(char line[], char *commands[], char type){
         start++;
     }
     if (*start != '\0'){
-        if (command_num >= MAX_ARGS - 1){
+        if (command_num >= MAX_CMDS - 1){
             fprintf(stderr, "Too many commands\n");
             return -1;
         }
@@ -406,8 +415,16 @@ int split_function(char line[], char *commands[], char type){
 }
 
 
-void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN-6]){
-    char *commands[MAX_ARGS];
+void execute_batch(char line[], char lwd[]){
+    //check the whole line for syntax errors before running
+    //so mistake later in the line stops whole thing from running
+    char check[MAX_LINE];
+    strncpy(check, line, MAX_LINE - 1);
+    check[MAX_LINE - 1] = '\0';
+    if (validate_line(check) != 0) {
+        return;
+    }
+    char *commands[MAX_CMDS];
     int command_num = split_function(line, commands, ';');
     if(command_num < 0){
         return;
@@ -465,7 +482,7 @@ void wait_for_children(void){
 }
 
 void launch_pipeline_with_lwd(char line[], char lwd[]){
-    char *cmds[MAX_ARGS];
+    char *cmds[MAX_CMDS];
     int ncmds = split_function(line, cmds, '|');
     if(ncmds <= 0){
         return;
@@ -530,7 +547,8 @@ void launch_subshell(char line[], char lwd[], int in_fd, int out[]){
     else if(pid == 0){
         connect_pipes(in_fd, out);
         //load new copy of s3 and give commands from inside the brackets
-        char *sub_argv[] = {shell_path, "-c", inside, NULL};
+        //also pass the previous directory, so cd - inside the subshell works like bash
+        char *sub_argv[] = {shell_path, "-c", inside, lwd, NULL};
         execvp(shell_path, sub_argv);
         perror("exec failed");
         _exit(1);
@@ -664,8 +682,7 @@ static char history[MAX_HISTORY][MAX_LINE];
 static int history_count = 0;
 
 //Saves a command line to the history
-void add_history(const char line[])
-{
+void add_history(const char line[]){
     const char *p = line;
     while (*p == ' ' || *p == '\t') {
         p++;
@@ -680,16 +697,14 @@ void add_history(const char line[])
 }
 
 //Prints the stored history
-void print_history(void)
-{
+void print_history(void){
     int first = (history_count > MAX_HISTORY) ? history_count - MAX_HISTORY : 0;
     for (int i = first; i < history_count; i++) {
         printf("%5d  %s\n", i + 1, history[i % MAX_HISTORY]);
     }
 }
 
-int expand_history(char line[])
-{
+int expand_history(char line[]){
     char *p = line;
     while (*p == ' ' || *p == '\t') {
         p++;
@@ -721,5 +736,67 @@ int expand_history(char line[])
     strcpy(line, history[(n - 1) % MAX_HISTORY]);
     printf("%s\n", line);   
     fflush(stdout);
+    return 0;
+}
+
+///Checks a whole command line (batches, pipelines and subshells) for syntax
+///errors without running anything. Works on a copy, because splitting and
+///parsing modify the string. Returns 0 if valid, -1 after printing an error.
+int validate_line(char line[]){
+    char *parts[MAX_CMDS];
+    int nparts = split_function(line, parts, ';');
+    if (nparts < 0) {
+        return -1;
+    }
+
+    for (int i = 0; i < nparts; i++) {
+        char *stages[MAX_CMDS];
+        int nstages = split_function(parts[i], stages, '|');
+        if (nstages < 0) {
+            return -1;
+        }
+        for (int j = 0; j < nstages; j++) {
+            if (validate_command(stages[j]) != 0) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+//checks one command or subshell (no top-level ';' or '|') for syntax errors.
+//returns 0 if valid, -1 after printing an error.
+int validate_command(char cmd[]){
+    if (detect_subshell(cmd)) {
+        char *inner = remove_blank(cmd);
+        inner[strlen(inner) - 1] = '\0';    
+        inner++;                           
+        if (*remove_blank(inner) == '\0') {
+            fprintf(stderr, "s3: empty subshell\n");
+            return -1;
+        }
+        return validate_line(inner);          //check inside the brackets too
+    }
+
+    char *args[MAX_ARGS];
+    int has_glob[MAX_ARGS];
+    int argsc;
+    int redirect_pos;
+    parse_words(cmd, args, &argsc, &redirect_pos, has_glob);
+    if (argsc < 0) {
+        return -1;                
+    }
+    if (redirect_pos == -1) {
+        return 0;                             //no redirection to check
+    }
+    if (redirect_pos < 1 || redirect_pos + 2 != argsc) {
+        fprintf(stderr, "s3: invalid redirection\n");
+        return -1;
+    }
+    if (strcmp(args[0], "cd") == 0 || strcmp(args[0], "exit") == 0 ||
+        strcmp(args[0], "history") == 0) {
+        fprintf(stderr, "s3: redirection of built-in commands is not supported\n");
+        return -1;
+    }
     return 0;
 }

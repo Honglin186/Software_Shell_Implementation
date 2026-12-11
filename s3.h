@@ -19,6 +19,8 @@
 #define MAX_ARGS 128
 #define MAX_PROMPT_LEN 256
 #define MAX_HISTORY 100
+#define MAX_PATH_LEN 4096              ///Directory paths, kept separate from the prompt size
+#define MAX_CMDS (MAX_LINE / 2 + 1)    ///Most ';' or '|' parts a 1023-character line can hold
 
 ///Enum for readable argument indices (use where required)
 enum ArgIndex
@@ -76,10 +78,12 @@ void launch_command(char line[], char lwd[], int in_fd, int out[], int in_pipeli
 void dispatch_command(char *args[], int argsc, int redirect_pos, char lwd[], int in_fd, int out[], int in_pipeline);
 
 //absolute path of  running s3 binary, to launch subshells
-extern char shell_path[MAX_LINE];
+extern char shell_path[MAX_PATH_LEN];
 
 //main execution function
-void execute_batch(char line[MAX_LINE], char lwd[MAX_PROMPT_LEN - 6]);
+void execute_batch(char line[], char lwd[]);
+int validate_line(char line[]);
+int validate_command(char cmd[]);
 void init_shell_path(char *argv0);
 
 #endif

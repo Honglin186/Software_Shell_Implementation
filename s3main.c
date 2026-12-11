@@ -5,12 +5,20 @@ int main(int argc, char *argv[]){
     char line[MAX_LINE];
 
     /// the last working directory
-    char lwd[MAX_PROMPT_LEN-6];
+    char lwd[MAX_PATH_LEN];
     init_lwd(lwd);
     init_shell_path(argv[0]);
 
-    //subshell mode: s3 -c "commands" runs the commands once, then exits
-    if (argc == 3 && strcmp(argv[1], "-c") == 0) {
+    //subshells are started as: s3 -c "commands" "previous directory"
+    if ((argc == 3 || argc == 4) && strcmp(argv[1], "-c") == 0) {
+        if (argc == 4) {
+            strncpy(lwd, argv[3], MAX_PATH_LEN - 1);   //inherit the parent's cd - target
+            lwd[MAX_PATH_LEN - 1] = '\0';
+        }
+        if (strlen(argv[2]) >= MAX_LINE) {
+            fprintf(stderr, "s3: command too long\n");
+            return 1;
+        }
         strncpy(line, argv[2], MAX_LINE - 1);
         line[MAX_LINE - 1] = '\0';
         execute_batch(line, lwd);
